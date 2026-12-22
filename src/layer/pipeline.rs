@@ -8,12 +8,16 @@ use serde_json::Value as Json;
 
 use crate::tree::Element;
 
+use super::{geometry, state};
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Layer {
     Base64,
     Xml,
     Json,
+    Geometry,
+    State,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +33,7 @@ pub(crate) fn edit(
 ) -> Result<Vec<u8>> {
     let mut document = decode(bytes, layers)?;
 
-    let again = decode(&encode(&document, layers), layers)
+    let again = decode(&encode(&document, layers)?, layers)
         .wrap_err("The document does not survive being written back")?;
 
     if again != document {
@@ -43,7 +47,7 @@ pub(crate) fn edit(
         return Ok(bytes.to_vec());
     }
 
-    Ok(encode(&document, layers))
+    encode(&document, layers)
 }
 
 pub(crate) fn decode(bytes: &[u8], layers: &[Layer]) -> Result<Document> {
@@ -66,8 +70,8 @@ pub(crate) fn decode(bytes: &[u8], layers: &[Layer]) -> Result<Document> {
                     .wrap_err("Invalid base64")?;
             }
 
-            Layer::Xml | Layer::Json => {
-                return Err(miette!("xml and json can only be the last decode layer"));
+            Layer::Xml | Layer::Json | Layer::Geometry | Layer::State => {
+                return Err(miette!("Only base64 can wrap another decode layer"));
             }
         }
     }
@@ -87,13 +91,24 @@ pub(crate) fn decode(bytes: &[u8], layers: &[Layer]) -> Result<Document> {
                 .wrap_err("Invalid JSON")?,
         )),
 
-        Layer::Base64 => Err(miette!("The last decode layer must be xml or json")),
+        Layer::Geometry => Ok(Document::Json(geometry::decode(&bytes)?)),
+
+        Layer::State => Ok(Document::Json(state::decode(&bytes)?)),
+
+        Layer::Base64 => Err(miette!("base64 cannot be the last decode layer")),
     }
 }
 
-pub(crate) fn encode(document: &Document, layers: &[Layer]) -> Vec<u8> {
+fn encode(document: &Document, layers: &[Layer]) -> Result<Vec<u8>> {
     let mut bytes = match document {
         Document::Xml(element) => element.render().into_bytes(),
+
+        Document::Json(value) if layers.last() == Some(&Layer::Geometry) => {
+            geometry::encode(value)?
+        }
+
+        Document::Json(value) if layers.last() == Some(&Layer::State) => state::encode(value)?,
+
         Document::Json(value) => value.to_string().into_bytes(),
     };
 
@@ -103,5 +118,5 @@ pub(crate) fn encode(document: &Document, layers: &[Layer]) -> Vec<u8> {
         }
     }
 
-    bytes
+    Ok(bytes)
 }

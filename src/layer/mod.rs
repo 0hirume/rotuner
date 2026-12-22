@@ -1,4 +1,7 @@
+mod geometry;
 mod pipeline;
+mod reader;
+mod state;
 
 #[cfg(test)]
 mod tests;

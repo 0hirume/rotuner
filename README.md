@@ -59,7 +59,7 @@ A typed preference value is `{ type = "data", value = "AAEC" }`.
 
 ## Selectors
 
-`decode` lists the layers to open (`base64`, then `xml` or `json`). `select` is a key path for JSON and `/name`, `//name`, `/@attribute` steps for XML.
+`decode` lists the layers to open (`base64`, then `xml`, `json`, `geometry` or `state`). `select` is a key path for JSON and `/name`, `//name`, `/@attribute` steps for XML. `geometry` holds `maximized` and `full_screen`. `state` holds `toolbars.<name>.shown`.
 
 | Predicate                  | Matches               |
 | -------------------------- | --------------------- |
