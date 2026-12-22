@@ -1,54 +1,178 @@
 use std::{collections::BTreeMap, env, fs, io::ErrorKind, path::PathBuf};
 
-use miette::{IntoDiagnostic as _, Result, WrapErr as _, bail};
+use miette::{IntoDiagnostic as _, Result, WrapErr as _, bail, miette};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
 
-use super::preferences;
+use super::{layer::Layer, preferences, tree::Rules};
 
 pub(super) type Properties = BTreeMap<String, Value>;
 pub(super) type Classes = BTreeMap<String, Properties>;
 
-#[derive(Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Configuration {
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub client: Properties,
-
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub playtest: Properties,
-
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub studio: Classes,
-
-    #[serde(default, skip_serializing_if = "Raw::is_empty")]
-    pub raw: Raw,
-}
-
 #[derive(Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Raw {
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub storage: BTreeMap<String, String>,
+pub(super) struct Configuration {
+    #[serde(default, skip_serializing_if = "Properties::is_empty")]
+    pub client: Properties,
 
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub preferences: BTreeMap<String, preferences::Value>,
+    #[serde(default, skip_serializing_if = "Properties::is_empty")]
+    pub playtest: Properties,
+
+    #[serde(default, skip_serializing_if = "Properties::is_empty")]
+    pub studio: Properties,
+
+    #[serde(default, skip_serializing_if = "Properties::is_empty")]
+    pub storage: Properties,
+
+    #[serde(default, skip_serializing_if = "Properties::is_empty")]
+    pub preferences: Properties,
+
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ensure: Vec<Entry>,
+
+    #[serde(default, skip_serializing_if = "Rules::is_empty")]
+    pub rules: Rules,
 }
 
-impl Raw {
-    fn is_empty(&self) -> bool {
-        self.storage.is_empty() && self.preferences.is_empty()
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Store {
+    Client,
+    Playtest,
+    Studio,
+    Storage,
+    Preferences,
+}
+
+impl Store {
+    pub(super) fn is_settings(self) -> bool {
+        matches!(self, Self::Client | Self::Playtest | Self::Studio)
+    }
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Client => "client",
+            Self::Playtest => "playtest",
+            Self::Studio => "studio",
+            Self::Storage => "storage",
+            Self::Preferences => "preferences",
+        }
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Entry {
+    pub store: Store,
+    pub path: String,
+
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decode: Vec<Layer>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub select: Option<String>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<Value>,
+
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub absent: bool,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub under: Option<String>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub create: Option<String>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes skip_serializing_if predicates by reference"
+)]
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Operation<'entry> {
+    Set(&'entry Value),
+    Absent,
+
+    Under {
+        parent: &'entry str,
+        create: Option<&'entry str>,
+        closed: bool,
+    },
+}
+
+impl Entry {
+    pub(super) fn set(store: Store, path: impl Into<String>, value: Value) -> Self {
+        Self {
+            store,
+            path: path.into(),
+            decode: Vec::new(),
+            select: None,
+            set: Some(value),
+            absent: false,
+            under: None,
+            create: None,
+        }
+    }
+
+    pub(super) fn describe(&self) -> String {
+        match &self.select {
+            Some(select) => format!("{} {} {select}", self.store.name(), self.path),
+            None => format!("{} {}", self.store.name(), self.path),
+        }
+    }
+
+    pub(super) fn operation(&self) -> Result<Operation<'_>> {
+        let operation = match (&self.set, self.absent, &self.under, &self.create) {
+            (Some(value), false, None, None) => Operation::Set(value),
+            (None, true, None, None) => Operation::Absent,
+
+            (None, closed, Some(parent), create) => Operation::Under {
+                parent,
+                create: create.as_deref(),
+                closed,
+            },
+
+            _ => {
+                return Err(miette!(
+                    "Use set, absent or under; absent may join under, and create goes with under"
+                ));
+            }
+        };
+
+        match (self.decode.is_empty(), self.select.is_some()) {
+            (true, true) => return Err(miette!("select needs decode layers")),
+            (false, false) => return Err(miette!("decode layers need a select")),
+            _ => {}
+        }
+
+        if self.select.is_none() && matches!(operation, Operation::Under { .. }) {
+            bail!("under needs decode layers and a select");
+        }
+
+        if !self.decode.is_empty() && self.store.is_settings() {
+            bail!("Settings are plain values and have no decode layers");
+        }
+
+        Ok(operation)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub(super) enum Value {
     Boolean(bool),
     Integer(i64),
     Float(f64),
     String(String),
+    Typed(preferences::Value),
     Components(BTreeMap<String, f64>),
+    Json(Json),
 }
 
 impl Configuration {
@@ -70,21 +194,51 @@ impl Configuration {
     }
 
     pub(super) fn needs_catalog(&self) -> bool {
-        !self.client.is_empty() || !self.playtest.is_empty() || !self.studio.is_empty()
+        !self.client.is_empty()
+            || !self.playtest.is_empty()
+            || !self.studio.is_empty()
+            || self.ensure.iter().any(|entry| entry.store.is_settings())
     }
 
-    pub(super) fn files(self) -> [(&'static str, Classes); 3] {
+    pub(super) fn entries(&self) -> Vec<Entry> {
         [
-            (
-                "GlobalBasicSettings_13.xml",
-                BTreeMap::from([("UserGameSettings".into(), self.client)]),
-            ),
-            (
-                "GlobalBasicSettings_13_Studio.xml",
-                BTreeMap::from([("UserGameSettings".into(), self.playtest)]),
-            ),
-            ("GlobalSettings_13.xml", self.studio),
+            (Store::Client, &self.client),
+            (Store::Playtest, &self.playtest),
+            (Store::Studio, &self.studio),
+            (Store::Storage, &self.storage),
+            (Store::Preferences, &self.preferences),
         ]
+        .into_iter()
+        .flat_map(|(store, table)| {
+            table
+                .iter()
+                .map(move |(path, value)| Entry::set(store, path.clone(), value.clone()))
+        })
+        .chain(self.ensure.iter().cloned())
+        .collect()
+    }
+
+    pub(super) fn push(&mut self, entry: Entry) {
+        let plain = entry.decode.is_empty()
+            && entry.select.is_none()
+            && !entry.absent
+            && entry.create.is_none();
+
+        let (true, Some(value), None) = (plain, entry.set.clone(), &entry.under) else {
+            self.ensure.push(entry);
+
+            return;
+        };
+
+        let table = match entry.store {
+            Store::Client => &mut self.client,
+            Store::Playtest => &mut self.playtest,
+            Store::Studio => &mut self.studio,
+            Store::Storage => &mut self.storage,
+            Store::Preferences => &mut self.preferences,
+        };
+
+        table.insert(entry.path, value);
     }
 }
 

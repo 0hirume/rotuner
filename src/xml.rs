@@ -49,14 +49,21 @@ pub(super) fn patch(source: &str, classes: &Classes) -> Result<String> {
                             reader.read_to_end(element.name()).into_diagnostic()?;
                         }
 
+                        let finish = position(&reader)?;
+                        let original = &source[beginning..finish];
+
+                        let rendered = render(&element, value)
+                            .map_err(|error| miette!("{class}.{property}: {error}"))?;
+
                         output.push_str(&source[copied..beginning]);
 
-                        output.push_str(
-                            &render(&element, value)
-                                .map_err(|error| miette!("{class}.{property}: {error}"))?,
-                        );
+                        output.push_str(if equivalent(&element, original, value) {
+                            original
+                        } else {
+                            &rendered
+                        });
 
-                        copied = position(&reader)?;
+                        copied = finish;
                         continue;
                     }
                 }
@@ -138,6 +145,26 @@ pub(super) fn export(source: &str, catalog: &Catalog) -> Result<Classes> {
     }
 
     Ok(classes)
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "Roblox stores floats with single precision"
+)]
+fn equivalent(element: &BytesStart<'_>, original: &str, value: &Value) -> bool {
+    let Value::Float(wanted) = value else {
+        return false;
+    };
+
+    if element.name().as_ref() != "float" {
+        return false;
+    }
+
+    original
+        .split_once('>')
+        .and_then(|(_, rest)| rest.rsplit_once("</"))
+        .and_then(|(text, _)| text.trim().parse::<f32>().ok())
+        .is_some_and(|current| current.to_bits() == (*wanted as f32).to_bits())
 }
 
 fn read_value(reader: &mut Reader<&[u8]>, element: &BytesStart<'_>) -> Result<Option<Value>> {

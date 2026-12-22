@@ -27,8 +27,8 @@ pub(crate) fn print(catalog: &Catalog, filter: Option<&str>) -> Result<()> {
         .ok_or_else(|| miette!("Missing UserGameSettings in catalog"))?;
 
     let sections = [
-        ("Client", "client".to_owned(), client),
-        ("Playtest", "playtest".to_owned(), client),
+        ("Client", "client", None, client),
+        ("Playtest", "playtest", None, client),
     ]
     .into_iter()
     .chain(
@@ -36,18 +36,20 @@ pub(crate) fn print(catalog: &Catalog, filter: Option<&str>) -> Result<()> {
             .classes
             .iter()
             .filter(|(name, _)| *name != "UserGameSettings")
-            .map(|(name, properties)| ("Studio", format!("studio.{name}"), properties)),
+            .map(|(name, properties)| ("Studio", "studio", Some(name.as_str()), properties)),
     );
 
     let mut found = false;
 
-    for (title, section, properties) in sections {
+    for (title, section, class, properties) in sections {
         let mut categories = BTreeMap::<&str, Vec<_>>::new();
 
         for (name, property) in properties {
+            let path = class.map_or_else(|| name.clone(), |class| format!("{class}.{name}"));
+
             if filter
                 .as_ref()
-                .is_some_and(|filter| !format!("{section}.{name}").to_lowercase().contains(filter))
+                .is_some_and(|filter| !format!("{section} {path}").to_lowercase().contains(filter))
             {
                 continue;
             }
@@ -55,7 +57,7 @@ pub(crate) fn print(catalog: &Catalog, filter: Option<&str>) -> Result<()> {
             categories
                 .entry(property.category.as_str())
                 .or_default()
-                .push((name.as_str(), property));
+                .push((path, property));
         }
 
         for (category, properties) in categories {
@@ -72,7 +74,10 @@ pub(crate) fn print(catalog: &Catalog, filter: Option<&str>) -> Result<()> {
                     .clone()
                     .bold()
                     .apply_to(format!("{title} / {category}")),
-                style.clone().dim().apply_to(format!("[{section}]"))
+                style
+                    .clone()
+                    .dim()
+                    .apply_to(format!("store = \"{section}\""))
             )
             .into_diagnostic()?;
 
@@ -87,7 +92,7 @@ pub(crate) fn print(catalog: &Catalog, filter: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn table(properties: &[(&str, &Property)], width: u16, colored: bool) -> Table {
+fn table(properties: &[(String, &Property)], width: u16, colored: bool) -> Table {
     let mut table = Table::new();
 
     table
@@ -95,8 +100,7 @@ fn table(properties: &[(&str, &Property)], width: u16, colored: bool) -> Table {
         .set_content_arrangement(ContentArrangement::Dynamic)
         .set_width(width)
         .set_header(
-            ["Setting", "Type", "Values"]
-                .map(|name| Cell::new(name).add_attribute(Attribute::Bold)),
+            ["Path", "Type", "Values"].map(|name| Cell::new(name).add_attribute(Attribute::Bold)),
         );
 
     if !colored {

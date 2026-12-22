@@ -2,13 +2,22 @@
 
 mod application;
 mod arguments;
+mod capture;
 mod catalog;
 mod configuration;
 mod desktop;
 mod diagnostics;
 mod export;
+
+#[cfg(test)]
+mod fixture;
+
+mod layer;
+mod location;
+mod plan;
 mod preferences;
 mod settings;
+mod tree;
 mod xml;
 
 use std::process::ExitCode;

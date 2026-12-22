@@ -10,7 +10,7 @@ pub(super) fn encode<'component>(parts: impl IntoIterator<Item = &'component str
         .join(".")
 }
 
-pub(super) fn decode(name: &str) -> Result<Vec<String>> {
+pub(crate) fn decode(name: &str) -> Result<Vec<String>> {
     if name.contains('\0') {
         bail!("Studio preference names cannot contain null characters");
     }

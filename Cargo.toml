@@ -9,10 +9,12 @@ keywords = ["roblox", "settings", "studio"]
 categories = ["command-line-utilities"]
 
 [dependencies]
-clap = { version = "4", features = ["derive"] }
+base64 = "0.23"
+clap = { version = "4", features = ["derive", "env"] }
 comfy-table = "8"
 console = "0.16"
 dirs = "7"
+globset = "0.4"
 miette = { version = "7", default-features = false, features = ["fancy-no-syscall"] }
 quick-xml = "0.42"
 schemars = "1"
@@ -20,6 +22,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 tempfile = "3"
 toml = "1"
+ureq = "3"
 
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.6"
@@ -48,6 +51,7 @@ fallible_impl_from = "deny"
 inline_modules = "deny"
 let_underscore_must_use = "deny"
 map_err_ignore = "deny"
+multiple_crate_versions = "allow"
 needless_collect = "deny"
 needless_pass_by_ref_mut = "deny"
 redundant_clone = "deny"

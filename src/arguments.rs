@@ -5,6 +5,15 @@ use clap::{Parser, Subcommand, ValueEnum};
 #[derive(Parser)]
 #[command(version, about)]
 pub(super) struct Arguments {
+    #[arg(
+        long,
+        global = true,
+        env = "ROTUNER_PREFIX",
+        value_name = "DIRECTORY",
+        help = "Rosemary prefix holding the Roblox settings (Linux); omit to detect Quadra and Stud"
+    )]
+    pub prefix: Option<PathBuf>,
+
     #[command(subcommand)]
     pub command: Command,
 }
@@ -17,10 +26,22 @@ pub(super) enum Command {
         configuration: Option<PathBuf>,
     },
 
+    #[command(about = "Validate a TOML configuration against the current settings without writing")]
+    Check {
+        #[arg(help = "Config file; omit to search local and user config directories")]
+        configuration: Option<PathBuf>,
+    },
+
     #[command(about = "Export current Roblox and Studio settings as TOML")]
     Export {
         #[arg(value_enum, help = "Source to export; omit to export all sources")]
         source: Option<Source>,
+    },
+
+    #[command(about = "Record a snapshot, or with --finish print what changed since it")]
+    Capture {
+        #[arg(long, help = "Diff the current settings against the snapshot")]
+        finish: bool,
     },
 
     #[command(about = "List supported settings and enum choices")]

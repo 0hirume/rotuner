@@ -1,0 +1,25 @@
+[count.members]
+element = "Panels"
+attribute = "Count"
+
+[propagate.docking]
+select = "/*/Panels/Panel/Panels/Panel[!@ID={/*/Panels/Panel[Panels]/@ID}]"
+up = 2
+copy = "ID"
+to = [
+  "/*/Panels/Panel[@ID='{ID}']/Layouts/DockingLayout/@ID",
+  "/*/Panels/Panel[@ID='{ID}']/Layouts/LastLayout/@ID",
+]
+
+[propagate.docking.record]
+select = "/*/Panels/Panel[@ID='{ID}']"
+under = "/*/Panels"
+create = '''
+<Panel ID="{ID}" Type="Qtitan::DockWidgetPanel" DockCX="-1" DockCY="-1">
+    <Layouts>
+        <DockingLayout ID=""/>
+        <FloatingLayout ID=""/>
+        <LastLayout ID=""/>
+    </Layouts>
+</Panel>
+'''

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use miette::{IntoDiagnostic as _, Result, WrapErr as _, bail, miette};
 use windows_registry::{CURRENT_USER, Key, Transaction, Type, Value as RegistryValue};
 
-use crate::export;
+use crate::{export, location::Location};
 
 use super::{Value, key};
 
@@ -16,7 +16,10 @@ pub(crate) struct Change {
 }
 
 impl Change {
-    pub(crate) fn prepare(entries: &BTreeMap<String, Value>) -> Result<Option<Self>> {
+    pub(crate) fn prepare(
+        entries: &BTreeMap<String, Value>,
+        _location: &Location,
+    ) -> Result<Option<Self>> {
         if entries.is_empty() {
             return Ok(None);
         }
@@ -90,7 +93,15 @@ impl Change {
     }
 }
 
-pub(crate) fn export() -> Result<BTreeMap<String, Value>> {
+pub(crate) fn export(_location: &Location) -> Result<BTreeMap<String, Value>> {
+    collect(true)
+}
+
+pub(crate) fn read(_location: &Location) -> Result<BTreeMap<String, Value>> {
+    collect(false)
+}
+
+fn collect(filtered: bool) -> Result<BTreeMap<String, Value>> {
     let root = match CURRENT_USER.open(ROOT) {
         Ok(root) => root,
         Err(error) if error.code().0 == VALUE_NOT_FOUND => return Ok(BTreeMap::new()),
@@ -103,7 +114,7 @@ pub(crate) fn export() -> Result<BTreeMap<String, Value>> {
     };
 
     let mut entries = BTreeMap::new();
-    export_key(&root, "", &mut entries)?;
+    export_key(&root, "", &mut entries, filtered)?;
 
     Ok(entries)
 }
@@ -207,9 +218,14 @@ fn encode(data: &Value) -> Result<RegistryValue> {
     Ok(value)
 }
 
-fn export_key(key: &Key, path: &str, entries: &mut BTreeMap<String, Value>) -> Result<()> {
+fn export_key(
+    key: &Key,
+    path: &str,
+    entries: &mut BTreeMap<String, Value>,
+    filtered: bool,
+) -> Result<()> {
     for (name, value) in key.values().into_diagnostic()? {
-        if name.ends_with("timeLastUsed") || name.ends_with("lastUsedDir") {
+        if filtered && (name.ends_with("timeLastUsed") || name.ends_with("lastUsedDir")) {
             continue;
         }
 
@@ -223,7 +239,7 @@ fn export_key(key: &Key, path: &str, entries: &mut BTreeMap<String, Value>) -> R
             _ => false,
         };
 
-        if excluded {
+        if filtered && excluded {
             continue;
         }
 
@@ -245,7 +261,7 @@ fn export_key(key: &Key, path: &str, entries: &mut BTreeMap<String, Value>) -> R
             format!("{path}\\{name}")
         };
 
-        export_key(&child, &path, entries)?;
+        export_key(&child, &path, entries, filtered)?;
     }
 
     Ok(())

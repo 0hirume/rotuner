@@ -1,10 +1,11 @@
 use std::{
-    collections::BTreeMap,
     fs,
     io::{ErrorKind, Write as _},
     path::{Path, PathBuf},
-    process::Command,
 };
+
+#[cfg(not(target_os = "linux"))]
+use std::process::Command;
 
 use miette::{IntoDiagnostic as _, Result, WrapErr as _, bail, miette};
 use tempfile::NamedTempFile;
@@ -12,9 +13,19 @@ use tempfile::NamedTempFile;
 use super::{
     arguments::Source,
     catalog::Catalog,
-    configuration::{Classes, Configuration},
-    desktop, preferences, xml,
+    configuration::{Classes, Configuration, Entry, Store, Value},
+    desktop,
+    location::Location,
+    plan::{CLIENT_FILE, PLAYTEST_FILE, Plan, STUDIO_FILE},
+    preferences::{self, Value as Preference},
+    xml,
 };
+
+#[derive(Clone, Copy)]
+pub(super) enum Mode {
+    Apply,
+    Check,
+}
 
 struct Change {
     path: PathBuf,
@@ -23,46 +34,33 @@ struct Change {
     rollback: NamedTempFile,
 }
 
-pub(super) fn directory() -> Result<PathBuf> {
-    let directory = if cfg!(target_os = "macos") {
-        dirs::home_dir().map(|home| home.join("Library"))
-    } else if cfg!(windows) {
-        dirs::data_local_dir()
-    } else {
-        bail!("Roblox settings are supported on Windows and macOS");
-    };
-
-    Ok(directory
-        .ok_or_else(|| miette!("Cannot locate the Roblox settings directory"))?
-        .join("Roblox"))
-}
-
-pub(super) fn apply(directory: &Path, configuration: Configuration) -> Result<usize> {
-    if !cfg!(any(windows, target_os = "macos")) {
-        bail!("Roblox settings are supported on Windows and macOS");
+pub(super) fn apply(location: &Location, plan: &Plan, mode: Mode) -> Result<usize> {
+    if matches!(mode, Mode::Apply) {
+        ensure_closed()?;
     }
 
-    ensure_closed()?;
     let mut changes = Vec::new();
+    let preferences = preferences::Change::prepare(&plan.preferences, location)?;
 
-    let preferences = preferences::Change::prepare(&configuration.raw.preferences)?;
-
-    if !configuration.raw.storage.is_empty() {
-        let path = directory.join("LocalStorage").join("appStorage.json");
+    if !plan.storage.is_empty() {
+        let path = location
+            .directory
+            .join("LocalStorage")
+            .join("appStorage.json");
 
         changes.extend(prepare(path, |source| {
-            desktop::patch(source, &configuration.raw.storage)
+            desktop::patch(source, &plan.storage, &plan.rules)
         })?);
     }
 
-    for (filename, classes) in configuration.files() {
-        if classes.values().all(BTreeMap::is_empty) {
-            continue;
-        }
-
-        changes.extend(prepare(directory.join(filename), |source| {
-            xml::patch(source, &classes)
+    for (filename, classes) in &plan.settings {
+        changes.extend(prepare(location.directory.join(filename), |source| {
+            xml::patch(source, classes)
         })?);
+    }
+
+    if matches!(mode, Mode::Check) {
+        return Ok(changes.len() + usize::from(preferences.is_some()));
     }
 
     ensure_closed()?;
@@ -81,42 +79,84 @@ pub(super) fn apply(directory: &Path, configuration: Configuration) -> Result<us
     commit(changes, preferences)
 }
 
-pub(super) fn export(directory: &Path, source: Option<Source>) -> Result<Configuration> {
-    if !cfg!(any(windows, target_os = "macos")) {
-        bail!("Roblox settings are supported on Windows and macOS");
-    }
-
+pub(super) fn export(location: &Location, source: Option<Source>) -> Result<Configuration> {
     let mut configuration = Configuration::default();
 
     if matches!(source, None | Some(Source::Settings)) {
         let catalog = Catalog::load()?;
 
-        for (filename, target) in [
-            ("GlobalBasicSettings_13.xml", &mut configuration.client),
-            (
-                "GlobalBasicSettings_13_Studio.xml",
-                &mut configuration.playtest,
-            ),
+        for (filename, store) in [
+            (CLIENT_FILE, Store::Client),
+            (PLAYTEST_FILE, Store::Playtest),
         ] {
-            let mut classes = export_xml(&directory.join(filename), &catalog)?;
-            *target = classes.remove("UserGameSettings").unwrap_or_default();
+            let mut classes = export_xml(&location.directory.join(filename), &catalog)?;
+
+            for (name, value) in classes.remove("UserGameSettings").unwrap_or_default() {
+                configuration.push(Entry::set(store, name, value));
+            }
         }
 
-        configuration.studio = export_xml(&directory.join("GlobalSettings_13.xml"), &catalog)?;
+        let classes = export_xml(&location.directory.join(STUDIO_FILE), &catalog)?;
+
+        for (class, properties) in classes {
+            for (name, value) in properties {
+                configuration.push(Entry::set(Store::Studio, format!("{class}.{name}"), value));
+            }
+        }
     }
 
     if matches!(source, None | Some(Source::ClientStorage))
-        && let Some(source) =
-            read_optional(&directory.join("LocalStorage").join("appStorage.json"))?
+        && let Some(source) = read_optional(
+            &location
+                .directory
+                .join("LocalStorage")
+                .join("appStorage.json"),
+        )?
     {
-        configuration.raw.storage = desktop::export(&source)?;
+        for (name, value) in desktop::export(&source)? {
+            configuration.push(Entry::set(Store::Storage, name, storage_literal(value)));
+        }
     }
 
     if matches!(source, None | Some(Source::StudioPreferences)) {
-        configuration.raw.preferences = preferences::export()?;
+        for (name, value) in preferences::export(location)? {
+            configuration.push(Entry::set(
+                Store::Preferences,
+                name,
+                preference_literal(value),
+            ));
+        }
     }
 
     Ok(configuration)
+}
+
+fn storage_literal(value: serde_json::Value) -> Value {
+    match value {
+        serde_json::Value::Bool(value) => Value::Boolean(value),
+        serde_json::Value::String(value) => Value::String(value),
+
+        serde_json::Value::Number(number) => number.as_i64().map_or_else(
+            || {
+                number
+                    .as_f64()
+                    .map_or_else(|| Value::Json(number.clone().into()), Value::Float)
+            },
+            Value::Integer,
+        ),
+
+        other => Value::Json(other),
+    }
+}
+
+fn preference_literal(value: Preference) -> Value {
+    match value {
+        Preference::Boolean(value) => Value::Boolean(value),
+        Preference::Integer(value) => Value::Integer(value),
+        Preference::Real(value) => Value::Float(value),
+        Preference::String(value) => Value::String(value),
+        other => Value::Typed(other),
+    }
 }
 
 fn export_xml(path: &Path, catalog: &Catalog) -> Result<Classes> {
@@ -140,6 +180,41 @@ fn read_optional(path: &Path) -> Result<Option<String>> {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn ensure_closed() -> Result<()> {
+    for entry in fs::read_dir("/proc")
+        .into_diagnostic()
+        .wrap_err("Cannot check running Roblox applications")?
+        .flatten()
+    {
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+        {
+            continue;
+        }
+
+        let Ok(command) = fs::read(entry.path().join("cmdline")) else {
+            continue;
+        };
+
+        let running = command.split(|byte| *byte == 0).any(|argument| {
+            let argument = String::from_utf8_lossy(argument);
+
+            argument.contains("RobloxPlayer.app") || argument.contains("RobloxStudio.app")
+        });
+
+        if running {
+            bail!("Close Roblox and Studio before applying settings");
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
 fn ensure_closed() -> Result<()> {
     let (program, arguments) = if cfg!(windows) {
         ("tasklist.exe", ["/FO", "CSV", "/NH"])

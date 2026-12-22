@@ -1,0 +1,71 @@
+{
+  "Classes": [
+    {
+      "Name": "UserGameSettings",
+      "Members": [
+        {
+          "MemberType": "Property",
+          "Name": "MasterVolume",
+          "Category": "Audio",
+          "ValueType": { "Category": "Primitive", "Name": "float" },
+          "Serialization": { "CanLoad": true, "CanSave": true },
+          "Tags": []
+        },
+        {
+          "MemberType": "Property",
+          "Name": "ControlMode",
+          "Category": "Input",
+          "ValueType": { "Category": "Enum", "Name": "ControlMode" },
+          "Serialization": { "CanLoad": true, "CanSave": true },
+          "Tags": []
+        },
+        {
+          "MemberType": "Property",
+          "Name": "BadgeVisible",
+          "Category": "Interface",
+          "ValueType": { "Category": "Primitive", "Name": "bool" },
+          "Serialization": { "CanLoad": true, "CanSave": true },
+          "Tags": []
+        },
+        {
+          "MemberType": "Property",
+          "Name": "ComputerMovementMode",
+          "Category": "Input",
+          "ValueType": { "Category": "Primitive", "Name": "int" },
+          "Serialization": { "CanLoad": true, "CanSave": false },
+          "Tags": []
+        }
+      ]
+    },
+    { "Name": "GameSettings", "Members": [] },
+    { "Name": "LuaSettings", "Members": [] },
+    { "Name": "DebugSettings", "Members": [] },
+    { "Name": "PhysicsSettings", "Members": [] },
+    { "Name": "SlimDebugSettings", "Members": [] },
+    {
+      "Name": "Studio",
+      "Members": [
+        {
+          "MemberType": "Property",
+          "Name": "Auto Closing Brackets",
+          "Category": "Script Editor",
+          "ValueType": { "Category": "Primitive", "Name": "bool" },
+          "Serialization": { "CanLoad": true, "CanSave": true },
+          "Tags": []
+        }
+      ]
+    },
+    { "Name": "NetworkSettings", "Members": [] },
+    { "Name": "RenderSettings", "Members": [] },
+    { "Name": "TaskScheduler", "Members": [] }
+  ],
+  "Enums": [
+    {
+      "Name": "ControlMode",
+      "Items": [
+        { "Name": "MouseLockSwitch", "Value": 0 },
+        { "Name": "Classic", "Value": 1 }
+      ]
+    }
+  ]
+}

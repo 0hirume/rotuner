@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, process::Command};
+use std::{collections::BTreeMap, time::Duration};
 
 use miette::{IntoDiagnostic as _, Result, WrapErr as _, bail};
 use serde::Deserialize;
@@ -82,34 +82,28 @@ struct Item {
 }
 
 pub(super) fn load() -> Result<BTreeMap<String, BTreeMap<String, Property>>> {
-    let executable = if cfg!(windows) {
-        "curl.exe"
-    } else {
-        "/usr/bin/curl"
-    };
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into();
 
-    let response = Command::new(executable)
-        .args([
-            "--disable",
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--max-time",
-            "30",
-            SOURCE,
-        ])
-        .output()
+    let bytes = agent
+        .get(SOURCE)
+        .call()
         .into_diagnostic()
-        .wrap_err("Cannot run curl to download the Roblox Full API Dump")?;
+        .wrap_err("Cannot download the Roblox Full API Dump")?
+        .into_body()
+        .with_config()
+        .limit(64 * 1024 * 1024)
+        .read_to_vec()
+        .into_diagnostic()
+        .wrap_err("Cannot read the Roblox Full API Dump")?;
 
-    if !response.status.success() {
-        bail!(
-            "Cannot download the Roblox Full API Dump: {}",
-            String::from_utf8_lossy(&response.stderr).trim()
-        );
-    }
+    parse(&bytes)
+}
 
-    let dump: Dump = serde_json::from_slice(&response.stdout)
+pub(super) fn parse(bytes: &[u8]) -> Result<BTreeMap<String, BTreeMap<String, Property>>> {
+    let dump: Dump = serde_json::from_slice(bytes)
         .into_diagnostic()
         .wrap_err("Cannot parse the Roblox Full API Dump")?;
 

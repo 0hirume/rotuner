@@ -24,6 +24,7 @@ def "main plan" []: nothing -> string {
                 x86_64-pc-windows-msvc => "windows-2025"
                 x86_64-apple-darwin => "macos-26-intel"
                 aarch64-apple-darwin => "macos-26"
+                x86_64-unknown-linux-gnu => "ubuntu-26.04"
 
                 _ => {
                     error make {
