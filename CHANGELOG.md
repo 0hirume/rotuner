@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/0hirume/rotuner/compare/v0.2.2...v0.2.3) - 2026-12-22
+
+### Added
+
+- decode Qt window geometry and state
+- support Linux and declarative configuration
+
 ## [0.2.2](https://github.com/0hirume/rotuner/compare/v0.2.1...v0.2.2) - 2026-11-13
 
 ### Fixed
